@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server"
-import { GEMINI_MODEL, getGeminiClient } from "@/lib/gemini"
+import {
+  getGeminiClient,
+  getGeminiModelCandidates,
+  isRetryableModelError,
+} from "@/lib/gemini"
 import { createRateLimiter } from "@/lib/rate-limit"
 import {
   MAX_RECEIPT_SIZE_BYTES,
@@ -134,24 +138,45 @@ export async function POST(request: Request) {
 
     const base64File = Buffer.from(bytes).toString("base64")
     const gemini = getGeminiClient()
+    const models = getGeminiModelCandidates()
+    const deadlineSignal = AbortSignal.timeout(SCAN_TIMEOUT_MS)
 
-    const response = await gemini.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: [
-        { text: RECEIPT_PROMPT },
-        {
-          inlineData: {
-            mimeType: detectedMimeType,
-            data: base64File,
+    let response: Awaited<ReturnType<typeof gemini.models.generateContent>> | null =
+      null
+    let lastError: unknown = null
+
+    for (const model of models) {
+      try {
+        response = await gemini.models.generateContent({
+          model,
+          contents: [
+            { text: RECEIPT_PROMPT },
+            {
+              inlineData: {
+                mimeType: detectedMimeType,
+                data: base64File,
+              },
+            },
+          ],
+          config: {
+            responseMimeType: "application/json",
+            responseJsonSchema: receiptResponseJsonSchema,
+            abortSignal: deadlineSignal,
           },
-        },
-      ],
-      config: {
-        responseMimeType: "application/json",
-        responseJsonSchema: receiptResponseJsonSchema,
-        abortSignal: AbortSignal.timeout(SCAN_TIMEOUT_MS),
-      },
-    })
+        })
+        break
+      } catch (err) {
+        lastError = err
+        if (!isRetryableModelError(err) || deadlineSignal.aborted) {
+          throw err
+        }
+        console.warn(`SCAN RECEIPT FALLBACK: ${model} unavailable, trying next model`)
+      }
+    }
+
+    if (!response) {
+      throw lastError ?? new Error("Semua model Gemini tidak tersedia.")
+    }
 
     const rawText = (response.text ?? "").trim()
     let parsedJson: unknown
@@ -218,6 +243,19 @@ export async function POST(request: Request) {
           message: "Waktu scan habis. Coba ulangi sebentar lagi.",
         },
         { status: 504 }
+      )
+    }
+
+    if (isRetryableModelError(error)) {
+      console.error("SCAN RECEIPT UNAVAILABLE:", error)
+      return NextResponse.json(
+        {
+          success: false,
+          code: "AI_SERVICE_BUSY",
+          message:
+            "Server AI sedang sibuk sementara. Tunggu beberapa detik lalu coba scan lagi.",
+        },
+        { status: 503 }
       )
     }
 

@@ -1,5 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import { getGeminiModelCandidates, isRetryableModelError } from "./gemini.ts"
 import { createRateLimiter } from "./rate-limit.ts"
 import { sanitizeReceiptScanResult } from "./receipt-validation.ts"
 
@@ -59,4 +60,19 @@ test("sanitizeReceiptScanResult mengembalikan null untuk input bukan objek", () 
   assert.equal(sanitizeReceiptScanResult(null), null)
   assert.equal(sanitizeReceiptScanResult("string"), null)
   assert.equal(sanitizeReceiptScanResult([]), null)
+})
+
+test("getGeminiModelCandidates mengurutkan model utama dulu tanpa duplikat", () => {
+  assert.deepEqual(
+    getGeminiModelCandidates("gemini-3.8-flash", "gemini-3.8-flash, gemini-3-flash-preview"),
+    ["gemini-3.8-flash", "gemini-3-flash-preview"]
+  )
+})
+
+test("isRetryableModelError hanya menandai status 503, 429, dan 404", () => {
+  assert.equal(isRetryableModelError({ status: 503 }), true)
+  assert.equal(isRetryableModelError({ status: 429 }), true)
+  assert.equal(isRetryableModelError({ status: 404 }), true)
+  assert.equal(isRetryableModelError({ status: 400 }), false)
+  assert.equal(isRetryableModelError(new Error("boom")), false)
 })
