@@ -1,43 +1,20 @@
-"use client"
+import type { Metadata } from "next"
+import { SiteHeader } from "@/components/layout/site-header"
+import { ManualFlow } from "@/components/receipt/manual-flow"
 
-import { useState } from "react"
-import { ReceiptReview } from "@/components/receipt/receipt-review"
-import { SplitBill } from "@/components/split/split-bill"
-import type { ConfirmedReceipt, ReceiptScanResult } from "@/types/receipt"
-
-const emptyReceipt: ReceiptScanResult = {
-  is_receipt: true,
-  receipt_confidence: 1,
-  rejection_reason: "",
-  merchant_name: "",
-  transaction_date: "",
-  items: [],
-  subtotal: 0,
-  tax: 0,
-  service_charge: 0,
-  discount: 0,
-  grand_total: 0,
-  notes: [],
+export const metadata: Metadata = {
+  title: "Input Nota Manual",
+  description:
+    "Catat item, harga, pajak, service, dan diskon secara manual, lalu kirim rincian split bill ke WhatsApp.",
 }
 
 export default function ManualReceiptPage() {
-  const [confirmedReceipt, setConfirmedReceipt] =
-    useState<ConfirmedReceipt | null>(null)
-
   return (
-    <main className="min-h-screen bg-slate-50 p-6">
-      <div className="mx-auto max-w-4xl space-y-6">
-        {confirmedReceipt === null ? (
-          <ReceiptReview
-            initialData={emptyReceipt}
-            onConfirm={(data) => setConfirmedReceipt(data)}
-            title="Input Nota Manual"
-            confirmLabel="Lanjut ke Split Bill"
-          />
-        ) : (
-          <SplitBill receipt={confirmedReceipt} />
-        )}
-      </div>
-    </main>
+    <div className="min-h-screen bg-background">
+      <SiteHeader active="manual" />
+      <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6">
+        <ManualFlow />
+      </main>
+    </div>
   )
 }

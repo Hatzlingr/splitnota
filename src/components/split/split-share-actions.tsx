@@ -1,64 +1,99 @@
-// Komponen tombol dari UI
-import { Button } from "@/components/ui/button"
+"use client"
 
-// Props untuk aksi berbagi hasil
+import { useId, useState } from "react"
+import { Check, Copy, Send } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+
 type SplitShareActionsProps = {
-  // Teks hasil yang akan dibagikan
   resultText: string
-  // Status tombol disabled atau tidak
   disabled: boolean
+  paymentNote: string
+  onPaymentNoteChange: (value: string) => void
 }
 
-// Komponen untuk tombol salin dan share
 export function SplitShareActions({
   resultText,
   disabled,
+  paymentNote,
+  onPaymentNoteChange,
 }: SplitShareActionsProps) {
-  // Salin teks ke clipboard
+  const paymentId = useId()
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "error">(
+    "idle"
+  )
+
   async function copyResult() {
-    await navigator.clipboard.writeText(resultText)
-    alert("Hasil split bill berhasil disalin.")
-  }
-
-  // Buka WhatsApp Desktop dulu, lalu fallback ke WhatsApp Web
-  function shareToWhatsApp() {
-    
-    const encodedText = encodeURIComponent(resultText)
-    const desktopUrl = `whatsapp://send?text=${encodedText}`
-    const webUrl = `https://wa.me/?text=${encodedText}`
-
-    const fallbackTimer = window.setTimeout(() => {
-      window.open(webUrl, "_blank")
-    }, 800)
-
-    const handleVisibilityChange = () => {
-      if (document.hidden) {
-        window.clearTimeout(fallbackTimer)
-        document.removeEventListener("visibilitychange", handleVisibilityChange)
+    try {
+      if (!navigator.clipboard) {
+        throw new Error("Clipboard API tidak tersedia")
       }
+      await navigator.clipboard.writeText(resultText)
+      setCopyStatus("copied")
+      window.setTimeout(() => setCopyStatus("idle"), 2000)
+    } catch {
+      setCopyStatus("error")
+      window.setTimeout(() => setCopyStatus("idle"), 3000)
     }
-
-    document.addEventListener("visibilitychange", handleVisibilityChange)
-    window.location.href = desktopUrl
   }
 
-  // Tampilan tombol aksi
-  return (
-    <div className="grid gap-2 sm:grid-cols-2">
-      {/* Tombol salin hasil */}
-      <Button
-        type="button"
-        variant="outline"
-        onClick={copyResult}
-        disabled={disabled}
-      >
-        Salin Hasil
-      </Button>
+  function shareToWhatsApp() {
+    const encodedText = encodeURIComponent(resultText)
+    const waUrl = `https://wa.me/?text=${encodedText}`
+    window.open(waUrl, "_blank", "noopener,noreferrer")
+  }
 
-      {/* Tombol share ke WhatsApp */}
-      <Button type="button" onClick={shareToWhatsApp} disabled={disabled}>
-        Share WhatsApp
-      </Button>
+  return (
+    <div className="space-y-4">
+      <div className="space-y-1.5">
+        <Label htmlFor={paymentId}>Nomor rekening / e-wallet (opsional)</Label>
+        <Input
+          id={paymentId}
+          value={paymentNote}
+          onChange={(event) => onPaymentNoteChange(event.target.value)}
+          placeholder="Contoh: BCA 12345678 a.n. Andi atau GoPay 0812..."
+        />
+      </div>
+
+      {copyStatus === "error" && (
+        <p className="text-xs text-destructive">
+          Browser ini tidak mengizinkan salin otomatis. Pakai tombol Kirim ke
+          WhatsApp saja
+        </p>
+      )}
+
+      <div className="grid gap-2.5 sm:grid-cols-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="lg"
+          onClick={copyResult}
+          disabled={disabled}
+        >
+          {copyStatus === "copied" ? (
+            <>
+              <Check className="size-4 text-emerald-700" strokeWidth={2} />
+              Tersalin
+            </>
+          ) : (
+            <>
+              <Copy className="size-4" strokeWidth={1.5} />
+              Salin rincian
+            </>
+          )}
+        </Button>
+
+        <Button
+          type="button"
+          size="lg"
+          onClick={shareToWhatsApp}
+          disabled={disabled}
+        >
+          <Send className="size-4" strokeWidth={1.5} />
+          Kirim ke WhatsApp
+        </Button>
+      </div>
     </div>
   )
 }

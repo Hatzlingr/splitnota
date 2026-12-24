@@ -1,15 +1,15 @@
-# SplitNota
+# SplitNota (v0.2.0)
 
 SplitNota adalah aplikasi web untuk scan nota makanan/minuman dan membagi tagihan berdasarkan item. Kamu bisa upload nota untuk discan AI atau input manual, lalu assign item ke peserta dan langsung dapat hasil split bill.
 
 ## Fitur Utama
 
-- Scan nota dari gambar/PDF (JPG, PNG, WEBP, PDF; max 5 MB).
-- Review dan edit hasil scan sebelum dihitung.
+- Scan nota dari gambar/PDF (JPG, PNG, WEBP, PDF; max 4 MB, foto besar otomatis dikompres).
+- Review dan edit hasil scan dengan penanda item confidence rendah dan cek selisih total struk.
 - Input nota manual jika tidak ingin scan.
-- Assign item ke peserta dan hitung pajak, service, diskon otomatis.
+- Assign item ke peserta lewat satu tap (otomatis bagi rata menu sharing) atau atur qty manual, plus hitung pajak, service, dan diskon proporsional.
 - Validasi pembagian item agar tidak kurang atau lebih dari qty.
-- Salin hasil split bill atau share ke WhatsApp.
+- Salin hasil split bill (termasuk daftar menu per orang & info pembayaran opsional) atau kirim ke WhatsApp.
 
 ## Alur Penggunaan
 
@@ -27,10 +27,11 @@ SplitNota adalah aplikasi web untuk scan nota makanan/minuman dan membagi tagiha
 
 ## Konfigurasi
 
-Buat file `.env.local` dan isi API key Gemini:
+Buat file `.env.local` dan isi API key Gemini (model default `gemini-3.8-flash`, bisa diubah lewat `GEMINI_MODEL`):
 
 ```bash
 GEMINI_API_KEY=your_api_key
+GEMINI_MODEL=gemini-3.8-flash
 ```
 
 ## Menjalankan Project

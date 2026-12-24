@@ -14,6 +14,12 @@ export default function sitemap(): MetadataRoute.Sitemap {
       url: `${baseUrl}/upload`,
       lastModified: new Date(),
       changeFrequency: "weekly",
+      priority: 0.9,
+    },
+    {
+      url: `${baseUrl}/manual`,
+      lastModified: new Date(),
+      changeFrequency: "weekly",
       priority: 0.8,
     },
   ]

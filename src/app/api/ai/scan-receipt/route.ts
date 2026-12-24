@@ -1,17 +1,82 @@
-// 
 import { NextResponse } from "next/server"
-import { gemini } from "@/lib/gemini"
+import { GEMINI_MODEL, getGeminiClient } from "@/lib/gemini"
+import { createRateLimiter } from "@/lib/rate-limit"
+import {
+  MAX_RECEIPT_SIZE_BYTES,
+  MAX_RECEIPT_SIZE_MB,
+  detectReceiptMimeType,
+  isAllowedReceiptType,
+} from "@/lib/receipt-constants"
+import {
+  receiptResponseJsonSchema,
+  sanitizeReceiptScanResult,
+} from "@/lib/receipt-validation"
 
 export const runtime = "nodejs"
 
+const checkScanRateLimit = createRateLimiter({
+  limit: 10,
+  windowMs: 60_000,
+})
+
+const SCAN_TIMEOUT_MS = 30_000
+
+const RECEIPT_PROMPT = `
+Kamu adalah sistem validasi dan ekstraksi nota makanan/minuman untuk aplikasi split bill.
+
+Tugas pertama:
+Tentukan apakah file yang diberikan benar-benar berisi nota/struk pembayaran, invoice makanan/minuman, atau bukti transaksi yang memiliki item pembelian dan total pembayaran.
+
+File dianggap TIDAK VALID jika berisi:
+- foto orang, selfie, hewan, pemandangan, atau benda biasa
+- screenshot chat atau gambar random
+- dokumen yang bukan nota/transaksi
+- gambar makanan atau foto restoran tanpa struk
+- gambar yang terlalu blur sehingga isi nota tidak terbaca
+
+Jika file BUKAN nota/struk pembayaran, jangan ekstrak item. Kembalikan is_receipt=false, items=[], dan rejection_reason singkat dalam bahasa Indonesia.
+
+Jika file adalah nota/struk pembayaran, ekstrak informasinya ke JSON.
+
+Aturan:
+- Jangan mengarang data jika tidak terbaca.
+- Semua nominal gunakan angka integer tanpa titik/koma.
+- Jika quantity tidak jelas, gunakan 1.
+- Jika subtotal item tidak jelas, hitung dari quantity * unit_price jika memungkinkan.
+- receipt_confidence dan item confidence bernilai 0.0 sampai 1.0.
+`.trim()
+
+function getClientIp(request: Request): string {
+  const forwarded = request.headers.get("x-forwarded-for")
+  if (forwarded) {
+    const first = forwarded.split(",")[0]?.trim()
+    if (first) return first
+  }
+  return request.headers.get("x-real-ip")?.trim() || "unknown"
+}
+
 export async function POST(request: Request) {
+  const rateLimit = checkScanRateLimit(getClientIp(request))
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      {
+        success: false,
+        code: "RATE_LIMITED",
+        message: "Scan terlalu sering. Tunggu sebentar lalu coba lagi.",
+      },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(rateLimit.retryAfterSeconds),
+        },
+      }
+    )
+  }
+
   try {
-    // Read multipart form data sent from the client.
     const formData = await request.formData()
-    // Expect a file under the "receipt" field name.
     const file = formData.get("receipt")
 
-    
     if (!(file instanceof File)) {
       return NextResponse.json(
         {
@@ -22,15 +87,27 @@ export async function POST(request: Request) {
       )
     }
 
-    // Only accept image files or PDF receipts.
-    const allowedTypes = [
-      "image/jpeg",
-      "image/png",
-      "image/webp",
-      "application/pdf",
-    ]
+    if (file.size <= 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "File nota kosong.",
+        },
+        { status: 400 }
+      )
+    }
 
-    if (!allowedTypes.includes(file.type)) {
+    if (file.size > MAX_RECEIPT_SIZE_BYTES) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: `Ukuran file maksimal ${MAX_RECEIPT_SIZE_MB} MB.`,
+        },
+        { status: 400 }
+      )
+    }
+
+    if (!isAllowedReceiptType(file.type)) {
       return NextResponse.json(
         {
           success: false,
@@ -40,173 +117,115 @@ export async function POST(request: Request) {
       )
     }
 
-    // Limit file size to 5 MB to keep processing fast and reliable.
-    const maxSize = 5 * 1024 * 1024
+    const arrayBuffer = await file.arrayBuffer()
+    const bytes = new Uint8Array(arrayBuffer)
+    const detectedMimeType = detectReceiptMimeType(bytes)
 
-    if (file.size > maxSize) {
+    if (!detectedMimeType) {
       return NextResponse.json(
         {
           success: false,
-          message: "Ukuran file maksimal 5 MB.",
+          message:
+            "Isi file tidak sesuai format JPG, PNG, WEBP, atau PDF yang valid.",
         },
         { status: 400 }
       )
     }
 
-    // Convert file into base64 so it can be sent to the AI model.
-    const arrayBuffer = await file.arrayBuffer()
-    const buffer = Buffer.from(arrayBuffer)
-    const base64File = buffer.toString("base64")
+    const base64File = Buffer.from(bytes).toString("base64")
+    const gemini = getGeminiClient()
 
-    // Instruction for the AI model: validate receipt and return structured JSON.
-    const prompt = `
-      Kamu adalah sistem validasi dan ekstraksi nota makanan/minuman untuk aplikasi split bill.
-
-      Tugas pertama:
-      Tentukan apakah file yang diberikan benar-benar berisi nota/struk pembayaran, invoice makanan/minuman, atau bukti transaksi yang memiliki item pembelian dan total pembayaran.
-
-      File dianggap TIDAK VALID jika berisi:
-      - foto orang
-      - selfie
-      - benda biasa
-      - pemandangan
-      - hewan
-      - screenshot chat
-      - gambar random
-      - dokumen yang bukan nota/transaksi
-      - gambar makanan tanpa nota
-      - foto restoran tanpa struk
-      - gambar yang terlalu blur sehingga isi nota tidak terbaca
-
-      Jika file BUKAN nota/struk pembayaran, jangan ekstrak item.
-      Kembalikan JSON dengan:
-      "is_receipt": false
-      "items": []
-      "rejection_reason": alasan singkat dalam bahasa Indonesia
-
-      Jika file adalah nota/struk pembayaran, ekstrak informasinya ke JSON.
-
-      Aturan:
-      - Jangan mengarang data jika tidak terbaca.
-      - Semua nominal gunakan angka integer tanpa titik/koma.
-      - Jika quantity tidak jelas, gunakan 1.
-      - Jika subtotal item tidak jelas, hitung dari quantity * unit_price jika memungkinkan.
-      - Output harus JSON valid saja, tanpa markdown, tanpa penjelasan tambahan.
-      - receipt_confidence bernilai 0.0 sampai 1.0.
-      - item confidence juga bernilai 0.0 sampai 1.0.
-
-      Format output:
-      {
-        "is_receipt": true,
-        "receipt_confidence": 0.0,
-        "rejection_reason": "",
-        "merchant_name": "",
-        "transaction_date": "",
-        "items": [
-          {
-            "name": "",
-            "quantity": 1,
-            "unit_price": 0,
-            "subtotal": 0,
-            "confidence": 0.0
-          }
-        ],
-        "subtotal": 0,
-        "tax": 0,
-        "service_charge": 0,
-        "discount": 0,
-        "grand_total": 0,
-        "notes": []
-      }
-`
-
-    // Call Gemini with the prompt and the uploaded file content.
     const response = await gemini.models.generateContent({
-      model: "gemini-2.5-flash",
+      model: GEMINI_MODEL,
       contents: [
-        {
-          text: prompt,
-        },
+        { text: RECEIPT_PROMPT },
         {
           inlineData: {
-            mimeType: file.type,
+            mimeType: detectedMimeType,
             data: base64File,
           },
         },
       ],
+      config: {
+        responseMimeType: "application/json",
+        responseJsonSchema: receiptResponseJsonSchema,
+        abortSignal: AbortSignal.timeout(SCAN_TIMEOUT_MS),
+      },
     })
 
-    const text = response.text ?? ""
+    const rawText = (response.text ?? "").trim()
+    let parsedJson: unknown
 
-    // Remove potential markdown code fences before parsing JSON.
-    const cleanedText = text
-      .replace(/```json/g, "")
-      .replace(/```/g, "")
-      .trim()
-
-    let parsedResult
-
-    // Parse the AI output into JSON.
     try {
-      parsedResult = JSON.parse(cleanedText)
+      parsedJson = JSON.parse(rawText)
     } catch {
+      console.error("SCAN RECEIPT PARSE ERROR: invalid JSON from model")
       return NextResponse.json(
         {
           success: false,
-          message: "Gemini berhasil membaca file, tapi output bukan JSON valid.",
-          raw: cleanedText,
+          message: "Isi nota belum bisa dibaca. Coba upload ulang fotonya.",
         },
-        { status: 500 }
+        { status: 502 }
       )
     }
 
-    // Validate the AI output and apply simple acceptance rules.
-    const isReceipt = parsedResult?.is_receipt === true
-    const receiptConfidence = Number(parsedResult?.receipt_confidence ?? 0)
-    const items = Array.isArray(parsedResult?.items) ? parsedResult.items : []
+    const sanitized = sanitizeReceiptScanResult(parsedJson)
+    if (!sanitized) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Hasil baca nota kurang lengkap. Coba upload ulang fotonya.",
+        },
+        { status: 502 }
+      )
+    }
 
-    // If it's not a receipt, return a user-friendly rejection.
-    if (!isReceipt) {
+    if (!sanitized.is_receipt) {
       return NextResponse.json(
         {
           success: false,
           code: "INVALID_RECEIPT_IMAGE",
           message:
-            parsedResult?.rejection_reason ||
-            "Maaf, foto yang kamu kirim tidak valid. Pastikan file berisi nota atau struk pembayaran.",
-          data: parsedResult,
+            sanitized.rejection_reason ||
+            "File ini tidak terbaca sebagai struk atau nota pembayaran.",
         },
         { status: 422 }
       )
     }
 
-    // Low confidence or no items means the receipt is likely unreadable.
-    if (receiptConfidence < 0.5 || items.length === 0) {
+    if (sanitized.receipt_confidence < 0.5 || sanitized.items.length === 0) {
       return NextResponse.json(
         {
           success: false,
           code: "LOW_CONFIDENCE_RECEIPT",
           message:
-            "Maaf, nota tidak terbaca dengan jelas. Upload foto nota yang lebih terang dan tidak blur.",
-          data: parsedResult,
+            "Nota tidak terbaca jelas. Upload foto yang lebih terang dan fokus.",
         },
         { status: 422 }
       )
     }
 
-    // Success: return structured receipt data to the client.
     return NextResponse.json({
       success: true,
-      data: parsedResult,
+      data: sanitized,
     })
   } catch (error) {
-    console.error("SCAN RECEIPT ERROR:", error)
+    if (error instanceof Error && error.name === "TimeoutError") {
+      return NextResponse.json(
+        {
+          success: false,
+          code: "SCAN_TIMEOUT",
+          message: "Waktu scan habis. Coba ulangi sebentar lagi.",
+        },
+        { status: 504 }
+      )
+    }
 
+    console.error("SCAN RECEIPT ERROR:", error)
     return NextResponse.json(
       {
         success: false,
-        message: "Gagal scan nota.",
-        error: error instanceof Error ? error.message : String(error),
+        message: "Nota belum bisa dibaca saat ini. Coba lagi sebentar lagi.",
       },
       { status: 500 }
     )

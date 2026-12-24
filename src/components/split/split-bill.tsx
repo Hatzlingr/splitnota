@@ -1,123 +1,181 @@
 "use client"
 
-// Hook React untuk state dan memo
-import { useMemo, useState } from "react"
-// Komponen kartu dari UI
+import { useEffect, useMemo, useState } from "react"
+import { Pencil } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-// Tipe data nota yang sudah dikonfirmasi
+import { formatRupiah, generateId } from "@/lib/format"
+import {
+  calculateSplitResults,
+  formatSplitResultText,
+  validateSplitAssignments,
+  type AssignmentMap,
+  type Participant,
+} from "@/lib/split-calculator"
 import type { ConfirmedReceipt } from "@/types/receipt"
-// Daftar assignment per item
 import { ItemAssignmentList } from "./item-assignment-list"
-// Form dan daftar peserta
 import { ParticipantManager } from "./participant-manager"
-// Daftar hasil split
 import { SplitResultList } from "./split-result-list"
-// Tombol share hasil
 import { SplitShareActions } from "./split-share-actions"
-// Alert validasi
 import { SplitValidationAlert } from "./split-validation-alert"
-// Tipe assignment dan peserta
-import type { AssignmentMap, Participant } from "./types"
-// Helper format rupiah
-import { formatRupiah } from "./utils"
 
-// Props komponen split bill
-type SplitBillProps = {
-  // Data nota
-  receipt: ConfirmedReceipt
+export type SplitDraftState = {
+  participants: Participant[]
+  assignments: AssignmentMap
+  paymentNote: string
 }
 
-// Komponen utama split bill
-export function SplitBill({ receipt }: SplitBillProps) {
-  // State untuk input nama peserta
+type SplitBillProps = {
+  receipt: ConfirmedReceipt
+  initialDraft?: SplitDraftState
+  onDraftChange?: (draft: SplitDraftState) => void
+  onEditReceipt?: () => void
+}
+
+type DeletedSnapshot = {
+  participant: Participant
+  index: number
+  previousAssignments: AssignmentMap
+}
+
+export function SplitBill({
+  receipt,
+  initialDraft,
+  onDraftChange,
+  onEditReceipt,
+}: SplitBillProps) {
   const [participantName, setParticipantName] = useState("")
-  // State untuk daftar peserta
-  const [participants, setParticipants] = useState<Participant[]>([])
-  // State untuk pembagian item per peserta
-  const [assignments, setAssignments] = useState<AssignmentMap>({})
+  const [duplicateHint, setDuplicateHint] = useState("")
+  const [participants, setParticipants] = useState<Participant[]>(
+    () => initialDraft?.participants ?? []
+  )
+  const [assignments, setAssignments] = useState<AssignmentMap>(
+    () => initialDraft?.assignments ?? {}
+  )
+  const [paymentNote, setPaymentNote] = useState(
+    () => initialDraft?.paymentNote ?? ""
+  )
+  const [deletedSnapshot, setDeletedSnapshot] =
+    useState<DeletedSnapshot | null>(null)
 
-  // Tambah peserta baru
+  useEffect(() => {
+    onDraftChange?.({ participants, assignments, paymentNote })
+  }, [participants, assignments, paymentNote, onDraftChange])
+
   function addParticipant() {
-    // Hapus spasi di depan dan belakang
     const name = participantName.trim()
-
-    // Jika kosong, hentikan
     if (!name) return
 
-    // Tambahkan peserta ke list
-    setParticipants((current) => [
-      ...current,
-      {
-        id: crypto.randomUUID(),
-        name,
-      },
-    ])
+    const exists = participants.some(
+      (p) => p.name.toLowerCase() === name.toLowerCase()
+    )
+    if (exists) {
+      setDuplicateHint(`Nama "${name}" sudah ada di daftar peserta`)
+      return
+    }
 
-    // Reset input
+    setDuplicateHint("")
+    setDeletedSnapshot(null)
+    setParticipants((current) => [...current, { id: generateId(), name }])
     setParticipantName("")
   }
 
-  // Hapus peserta dan assignment miliknya
   function removeParticipant(participantId: string) {
-    // Hapus peserta dari list
+    const index = participants.findIndex((p) => p.id === participantId)
+    if (index === -1) return
+
+    const removed = participants[index]
+    const hadAssignments = Object.values(assignments).some(
+      (itemAssign) => (itemAssign[participantId] ?? 0) > 0
+    )
+
+    if (hadAssignments) {
+      setDeletedSnapshot({
+        participant: removed,
+        index,
+        previousAssignments: assignments,
+      })
+    } else {
+      setDeletedSnapshot(null)
+    }
+
     setParticipants((current) =>
       current.filter((participant) => participant.id !== participantId)
     )
 
-    // Bersihkan assignment yang terkait
     setAssignments((current) => {
       const updated: AssignmentMap = { ...current }
 
-      // Loop setiap item assignment
-      Object.keys(updated).forEach((itemIndex) => {
-        const index = Number(itemIndex)
-        const itemAssignments = { ...updated[index] }
-
-        // Hapus peserta dari assignment item
+      for (const itemKey of Object.keys(updated)) {
+        const itemIndex = Number(itemKey)
+        const itemAssignments = { ...updated[itemIndex] }
         delete itemAssignments[participantId]
 
-        // Jika kosong, hapus itemnya
         if (Object.keys(itemAssignments).length === 0) {
-          delete updated[index]
+          delete updated[itemIndex]
         } else {
-          updated[index] = itemAssignments
+          updated[itemIndex] = itemAssignments
         }
-      })
+      }
 
       return updated
     })
   }
 
-  // Update jumlah pembagian untuk item tertentu
+  function undoRemoveParticipant() {
+    if (!deletedSnapshot) return
+
+    setParticipants((current) => {
+      const next = [...current]
+      next.splice(deletedSnapshot.index, 0, deletedSnapshot.participant)
+      return next
+    })
+    setAssignments(deletedSnapshot.previousAssignments)
+    setDeletedSnapshot(null)
+  }
+
+  function setItemAssignments(
+    itemIndex: number,
+    nextItemAssignments: Record<string, number>
+  ) {
+    setDeletedSnapshot(null)
+    setAssignments((current) => {
+      const updated: AssignmentMap = { ...current }
+      if (Object.keys(nextItemAssignments).length === 0) {
+        delete updated[itemIndex]
+      } else {
+        updated[itemIndex] = nextItemAssignments
+      }
+      return updated
+    })
+  }
+
   function updateAssignmentQuantity(
     itemIndex: number,
     participantId: string,
     value: string
   ) {
-    // Ubah input string menjadi angka
-    const parsedValue = Number(value)
-    // Pastikan angka valid dan positif
+    const normalized = value.replace(",", ".").trim()
+    const parsedValue = Number(normalized)
     const quantity =
       Number.isFinite(parsedValue) && parsedValue > 0 ? parsedValue : 0
 
-    // Update state assignment
+    setDeletedSnapshot(null)
     setAssignments((current) => {
       const updated: AssignmentMap = { ...current }
       const itemAssignments = { ...(updated[itemIndex] || {}) }
 
-      // Jika 0, hapus assignment peserta
       if (quantity <= 0) {
         delete itemAssignments[participantId]
       } else {
         itemAssignments[participantId] = quantity
       }
 
-      // Jika item tidak punya assignment, hapus item
       if (Object.keys(itemAssignments).length === 0) {
         delete updated[itemIndex]
       } else {
@@ -128,169 +186,88 @@ export function SplitBill({ receipt }: SplitBillProps) {
     })
   }
 
-  // Hitung hasil split setiap peserta
-  const splitResults = useMemo(() => {
-    // Simpan total item per peserta
-    const itemTotals: Record<string, number> = {}
+  const splitResults = useMemo(
+    () => calculateSplitResults(receipt, participants, assignments),
+    [receipt, participants, assignments]
+  )
 
-    // Inisialisasi total setiap peserta
-    participants.forEach((participant) => {
-      itemTotals[participant.id] = 0
-    })
+  const splitValidation = useMemo(
+    () => validateSplitAssignments(receipt.items, assignments),
+    [receipt.items, assignments]
+  )
 
-    // Hitung subtotal item sesuai assignment
-    receipt.items.forEach((item, itemIndex) => {
-      const itemQuantity = Math.max(Number(item.quantity || 1), 1)
-      const itemSubtotal = Number(item.subtotal || 0)
-      const pricePerUnit = itemSubtotal / itemQuantity
-      const itemAssignments = assignments[itemIndex] || {}
+  const resultText = useMemo(
+    () => formatSplitResultText(receipt, splitResults, paymentNote),
+    [receipt, splitResults, paymentNote]
+  )
 
-      // Tambahkan biaya sesuai porsi peserta
-      Object.entries(itemAssignments).forEach(([participantId, quantity]) => {
-        itemTotals[participantId] =
-          (itemTotals[participantId] || 0) +
-          pricePerUnit * Number(quantity || 0)
-      })
-    })
+  const hasExtraCharges =
+    receipt.tax > 0 || receipt.service_charge > 0 || receipt.discount > 0
 
-    // Total seluruh item yang sudah dibagi
-    const totalAssignedItem = Object.values(itemTotals).reduce(
-      (sum, value) => sum + value,
-      0
-    )
-
-    // Bangun hasil akhir per peserta
-    return participants.map((participant) => {
-      const itemTotal = itemTotals[participant.id] || 0
-      const proportion =
-        totalAssignedItem > 0 ? itemTotal / totalAssignedItem : 0
-
-      const taxShare = receipt.tax * proportion
-      const serviceShare = receipt.service_charge * proportion
-      const discountShare = receipt.discount * proportion
-      const total = itemTotal + taxShare + serviceShare - discountShare
-
-      return {
-        participant,
-        itemTotal,
-        taxShare,
-        serviceShare,
-        discountShare,
-        total,
-      }
-    })
-  }, [participants, assignments, receipt])
-
-  // Validasi apakah semua item sudah dibagi dengan benar
-  const splitValidation = useMemo(() => {
-    const unassignedItems: string[] = []
-    const overAssignedItems: string[] = []
-
-    // Cek setiap item pada nota
-    receipt.items.forEach((item, itemIndex) => {
-      const itemQuantity = Math.max(Number(item.quantity || 1), 1)
-      const itemAssignments = assignments[itemIndex] || {}
-
-      // Hitung total qty yang sudah dibagi
-      const assignedQuantity = Object.values(itemAssignments).reduce(
-        (sum, quantity) => sum + Number(quantity || 0),
-        0
-      )
-
-      // Jika kurang dari qty, catat sebagai belum dibagi
-      if (assignedQuantity < itemQuantity) {
-        unassignedItems.push(item.name)
-      }
-
-      // Jika lebih dari qty, catat sebagai over
-      if (assignedQuantity > itemQuantity) {
-        overAssignedItems.push(item.name)
-      }
-    })
-
-    // Kembalikan ringkasan validasi
-    return {
-      unassignedItems,
-      overAssignedItems,
-      isComplete:
-        unassignedItems.length === 0 && overAssignedItems.length === 0,
-    }
-  }, [receipt.items, assignments])
-
-  // Siapkan teks untuk disalin atau dibagikan
-  const resultText = useMemo(() => {
-    // Susun baris teks
-    const lines = [
-      "Hasil Split Bill",
-      receipt.merchant_name ? `Merchant: ${receipt.merchant_name}` : "",
-      `Total Nota: ${formatRupiah(receipt.grand_total)}`,
-      "",
-      ...splitResults.map((result) => {
-        return `${result.participant.name}: ${formatRupiah(result.total)}`
-      }),
-      "",
-      "Detail:",
-      ...splitResults.map((result) => {
-        return [
-          `${result.participant.name}`,
-          `- Total item: ${formatRupiah(result.itemTotal)}`,
-          `- Pajak: ${formatRupiah(result.taxShare)}`,
-          `- Service: ${formatRupiah(result.serviceShare)}`,
-          `- Diskon: -${formatRupiah(result.discountShare)}`,
-        ].join("\n")
-      }),
-    ]
-
-    // Gabungkan baris dan buang yang kosong
-    return lines.filter(Boolean).join("\n")
-  }, [receipt, splitResults])
-
-  // Tampilan utama komponen
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>Split Bill</CardTitle>
+      <CardHeader className="border-b border-dashed border-foreground/15">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <CardTitle>
+              {receipt.merchant_name || "Nota tanpa nama merchant"}
+            </CardTitle>
+            <p className="mt-1 font-mono text-sm text-muted-foreground tabular-nums">
+              Total nota {formatRupiah(receipt.grand_total)}
+            </p>
+          </div>
+
+          {onEditReceipt && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onEditReceipt}
+            >
+              <Pencil className="size-3.5" strokeWidth={1.5} />
+              Edit nota
+            </Button>
+          )}
+        </div>
       </CardHeader>
 
       <CardContent className="space-y-6">
-        {/* Ringkasan nota */}
-        <div className="rounded-lg bg-slate-100 p-4 text-sm">
-          <p className="font-medium">
-            {receipt.merchant_name || "Nota tanpa nama merchant"}
-          </p>
-          <p className="text-slate-600">
-            Total nota: {formatRupiah(receipt.grand_total)}
-          </p>
-        </div>
-
-        {/* Form tambah peserta */}
         <ParticipantManager
           participantName={participantName}
           participants={participants}
-          onParticipantNameChange={setParticipantName}
+          duplicateHint={duplicateHint}
+          deletedParticipantName={deletedSnapshot?.participant.name ?? null}
+          onParticipantNameChange={(val) => {
+            setParticipantName(val)
+            if (duplicateHint) setDuplicateHint("")
+          }}
           onAddParticipant={addParticipant}
           onRemoveParticipant={removeParticipant}
+          onUndoRemove={undoRemoveParticipant}
         />
 
-        {/* Form pembagian item */}
         <ItemAssignmentList
           items={receipt.items}
           participants={participants}
           assignments={assignments}
+          onSetItemAssignments={setItemAssignments}
           onUpdateAssignmentQuantity={updateAssignmentQuantity}
         />
 
-        {/* Daftar hasil split */}
-        <SplitResultList results={splitResults} />
+        <SplitResultList
+          results={splitResults}
+          hasExtraCharges={hasExtraCharges}
+        />
 
-        {/* Tampilkan aksi jika ada hasil */}
         {splitResults.length > 0 && (
-          <div className="space-y-3">
+          <div className="space-y-4 border-t border-dashed border-foreground/15 pt-5">
             <SplitValidationAlert validation={splitValidation} />
 
             <SplitShareActions
               resultText={resultText}
               disabled={!splitValidation.isComplete}
+              paymentNote={paymentNote}
+              onPaymentNoteChange={setPaymentNote}
             />
           </div>
         )}

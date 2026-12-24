@@ -1,41 +1,45 @@
-// Komponen UI
+import { useId } from "react"
+import { RotateCcw, UserPlus, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-// Tipe peserta
-import type { Participant } from "./types"
+import type { Participant } from "@/lib/split-calculator"
 
-// Props untuk form peserta
 type ParticipantManagerProps = {
-  // Nilai input nama peserta
   participantName: string
-  // Daftar peserta
   participants: Participant[]
-  // Handler untuk perubahan input
+  duplicateHint?: string
+  deletedParticipantName?: string | null
   onParticipantNameChange: (value: string) => void
-  // Handler untuk menambah peserta
   onAddParticipant: () => void
-  // Handler untuk menghapus peserta
   onRemoveParticipant: (participantId: string) => void
+  onUndoRemove?: () => void
 }
 
-// Komponen untuk menambah dan menghapus peserta
 export function ParticipantManager({
   participantName,
   participants,
+  duplicateHint,
+  deletedParticipantName,
   onParticipantNameChange,
   onAddParticipant,
   onRemoveParticipant,
+  onUndoRemove,
 }: ParticipantManagerProps) {
-  // Tampilan form peserta
+  const inputId = useId()
+
   return (
     <div className="space-y-3">
-      {/* Judul form */}
-      <Label>Tambah Peserta</Label>
+      <div className="flex items-baseline justify-between gap-2">
+        <Label htmlFor={inputId}>Peserta patungan</Label>
+        <span className="font-mono text-xs text-ink-muted tabular-nums">
+          {participants.length} orang
+        </span>
+      </div>
 
       <div className="flex gap-2">
-        {/* Input nama peserta */}
         <Input
+          id={inputId}
           value={participantName}
           onChange={(event) => onParticipantNameChange(event.target.value)}
           onKeyDown={(event) => {
@@ -44,32 +48,49 @@ export function ParticipantManager({
               onAddParticipant()
             }
           }}
-          placeholder="Contoh: Andi"
+          placeholder="Nama teman, mis. Andi"
         />
 
-        {/* Tombol tambah peserta */}
         <Button type="button" onClick={onAddParticipant}>
+          <UserPlus className="size-4" strokeWidth={1.5} />
           Tambah
         </Button>
       </div>
 
-      {/* Daftar peserta */}
+      {duplicateHint && (
+        <p className="text-xs text-destructive">{duplicateHint}</p>
+      )}
+
+      {deletedParticipantName && onUndoRemove && (
+        <div className="flex items-center justify-between gap-3 rounded-lg bg-secondary/70 px-3 py-2 text-xs text-foreground">
+          <span>{deletedParticipantName} dan daftar pesanannya dihapus</span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={onUndoRemove}
+          >
+            <RotateCcw className="size-3.5" strokeWidth={1.5} />
+            Urungkan
+          </Button>
+        </div>
+      )}
+
       {participants.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {participants.map((participant) => (
             <div
               key={participant.id}
-              className="flex items-center gap-2 rounded-full border bg-white px-3 py-1 text-sm"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background py-1 pr-1.5 pl-3 text-sm text-foreground"
             >
               <span>{participant.name}</span>
-
-              {/* Tombol hapus peserta */}
               <button
                 type="button"
-                className="text-red-500"
+                aria-label={`Hapus ${participant.name}`}
+                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-destructive/10 hover:text-destructive"
                 onClick={() => onRemoveParticipant(participant.id)}
               >
-                ×
+                <X className="size-3.5" strokeWidth={1.75} />
               </button>
             </div>
           ))}

@@ -1,36 +1,54 @@
-// Ambil tipe validasi split
-import type { SplitValidation } from "./types"
+import { AlertCircle } from "lucide-react"
+import { formatQuantity } from "@/lib/format"
+import type { SplitValidation } from "@/lib/split-calculator"
 
-// Props untuk komponen alert validasi
 type SplitValidationAlertProps = {
-  // Data validasi dari hasil pembagian
   validation: SplitValidation
 }
 
-// Komponen untuk menampilkan peringatan pembagian
 export function SplitValidationAlert({ validation }: SplitValidationAlertProps) {
-  // Jika semua lengkap, tidak tampilkan apa-apa
   if (validation.isComplete) {
     return null
   }
 
-  // Tampilkan kotak peringatan
   return (
-    <div className="rounded-md border border-yellow-200 bg-yellow-50 p-3 text-sm text-yellow-700">
-      {/* Tampilkan item yang belum dibagi */}
+    <div
+      role="status"
+      className="space-y-1.5 rounded-lg border border-amber-600/25 bg-amber-50/75 p-3.5 text-sm text-amber-950"
+    >
       {validation.unassignedItems.length > 0 && (
-        <p>
-          Masih ada item yang belum dibagi:{" "}
-          {validation.unassignedItems.join(", ")}
-        </p>
+        <div className="flex items-start gap-2">
+          <AlertCircle
+            className="mt-0.5 size-4 shrink-0 text-amber-700"
+            strokeWidth={1.5}
+          />
+          <p>
+            Belum selesai dibagi:{" "}
+            {validation.unassignedItems
+              .map(
+                (item) => `${item.name} (sisa ${formatQuantity(item.difference)})`
+              )
+              .join(", ")}
+          </p>
+        </div>
       )}
 
-      {/* Tampilkan item yang kebanyakan dibagi */}
       {validation.overAssignedItems.length > 0 && (
-        <p>
-          Ada item yang jumlah pembagiannya melebihi qty:{" "}
-          {validation.overAssignedItems.join(", ")}
-        </p>
+        <div className="flex items-start gap-2">
+          <AlertCircle
+            className="mt-0.5 size-4 shrink-0 text-destructive"
+            strokeWidth={1.5}
+          />
+          <p>
+            Melebihi qty nota:{" "}
+            {validation.overAssignedItems
+              .map(
+                (item) =>
+                  `${item.name} (lebih ${formatQuantity(item.difference)})`
+              )
+              .join(", ")}
+          </p>
+        </div>
       )}
     </div>
   )
